@@ -161,25 +161,50 @@ function playTap(scene, freq = 740) {
   } catch(e) {}
 }
 
+const AUDIO_PATHS = {
+  bgm: 'assets/audio/bgm.mp3?v=20260612_fix_audio',
+  decision: 'assets/audio/decision.mp3?v=20260612_fix_audio'
+};
+
+function htmlAudio(path, opts = {}) {
+  try {
+    const a = new Audio(path);
+    a.preload = opts.preload || 'auto';
+    a.loop = !!opts.loop;
+    a.volume = opts.volume == null ? 1 : opts.volume;
+    a.playsInline = true;
+    a.setAttribute('playsinline', '');
+    return a;
+  } catch(e) { return null; }
+}
+
 function startBgm(scene) {
   try {
-    if (scene.sound.context && scene.sound.context.state === 'suspended') scene.sound.context.resume();
-    if (!window.__minamiBgm) {
-      window.__minamiBgm = scene.sound.add('bgm', { loop: true, volume: 0.19 });
+    if (!window.__minamiHtmlBgm) {
+      window.__minamiHtmlBgm = htmlAudio(AUDIO_PATHS.bgm, { loop:true, volume:0.19 });
     }
-    if (!window.__minamiBgm.isPlaying) window.__minamiBgm.play();
+    const bgm = window.__minamiHtmlBgm;
+    if (!bgm) return;
+    bgm.volume = 0.19;
+    const p = bgm.play();
+    if (p && p.catch) p.catch(() => {});
   } catch(e) {}
 }
 
 function playDecision(scene, volume = 0.72) {
   try {
-    const ctx = scene.sound && scene.sound.context;
-    if (ctx && ctx.state === 'suspended') ctx.resume();
-    if (scene.cache && scene.cache.audio && scene.cache.audio.exists('decision')) {
-      scene.sound.play('decision', { volume });
-    } else {
-      playTap(scene, 920);
+    if (!window.__minamiDecisionPool) {
+      window.__minamiDecisionPool = Array.from({length:3}, () => htmlAudio(AUDIO_PATHS.decision, { preload:'auto', volume }));
+      window.__minamiDecisionIndex = 0;
     }
+    const pool = window.__minamiDecisionPool.filter(Boolean);
+    if (!pool.length) { playTap(scene, 920); return; }
+    const a = pool[window.__minamiDecisionIndex % pool.length];
+    window.__minamiDecisionIndex++;
+    a.volume = volume;
+    a.currentTime = 0;
+    const p = a.play();
+    if (p && p.catch) p.catch(() => playTap(scene, 920));
   } catch(e) {
     playTap(scene, 920);
   }
@@ -266,14 +291,19 @@ class BootScene extends Phaser.Scene {
     this.add.text(GAME_W/2, GAME_H/2-40, 'LOADING GAL MAKE...', {fontFamily:'Arial', fontSize:24, color:'#fff', stroke:'#9d2b75', strokeThickness:5}).setOrigin(0.5);
     this.load.on('progress', p => { bar.clear(); bar.fillStyle(0xff8ac8,1); bar.fillRoundedRect(160, GAME_H/2+10, 400*p, 18, 9); bar.lineStyle(3,0xffffff,1); bar.strokeRoundedRect(160, GAME_H/2+10, 400,18,9); });
 
+    this.load.on('loaderror', file => {
+      console.warn('[MINAMI GAL MAKE] asset load failed:', file && (file.src || file.url || file.key));
+    });
+
     this.load.image('logo', 'assets/ui/logo.png');
+    this.load.image('titleBg', 'assets/title/title_bg.jpg');
     for (let i=0;i<4;i++) this.load.image('pose'+i, `assets/poses/pose${i}.png`);
     for (let i=0;i<5;i++) this.load.image('bg'+i, `assets/backgrounds/bg${i}.jpg`);
     for (let i=0;i<8;i++) this.load.image('accFull'+i, `assets/acc_${i}.png`);
     this.load.image('heartSunglasses', 'assets/makeup_5.png');
     CATS.forEach(cat => cat.items.forEach((item, i) => this.load.image(`thumb_${cat.key}_${i}`, `assets/thumbs/${item.thumb}.png`)));
-    this.load.audio('bgm', ['assets/audio/bgm.mp3']);
-    this.load.audio('decision', ['assets/audio/decision.mp3']);
+    // Audio is loaded lazily after the first user tap.
+    // Do not preload audio here: some mobile/GitHub Pages browsers can hang forever at 100% while decoding MP3.
   }
   create(){
     createHeartTexture(this);
@@ -285,29 +315,28 @@ class TitleScene extends Phaser.Scene {
   constructor(){ super('Title'); }
   create(){
     this.input.setTopOnly(true);
-    this.add.image(GAME_W/2, GAME_H/2, 'bg0').setDisplaySize(GAME_W, GAME_H);
-    this.add.rectangle(GAME_W/2, GAME_H/2, GAME_W, GAME_H, 0xffb2d7, 0.18);
+    this.add.image(GAME_W/2, GAME_H/2, 'titleBg').setDisplaySize(GAME_W, GAME_H).setDepth(0);
+    this.add.rectangle(GAME_W/2, GAME_H/2, GAME_W, GAME_H, 0xff6fb8, 0.05).setDepth(1);
     makeSparkleLayer(this, 5);
 
-    const logo = this.add.image(GAME_W/2, 210, 'logo').setDepth(10);
-    logo.setDisplayWidth(640);
-    this.tweens.add({targets:logo, y:226, duration:1400, yoyo:true, repeat:-1, ease:'Sine.inOut'});
+    const panel = this.add.graphics().setDepth(24);
+    panel.fillStyle(0xffd7ec, 0.58);
+    panel.fillRoundedRect(98, 932, 524, 236, 34);
+    panel.lineStyle(4, 0xffffff, 0.92);
+    panel.strokeRoundedRect(98, 932, 524, 236, 34);
+    panel.lineStyle(2, 0xff4fa5, 0.72);
+    panel.strokeRoundedRect(112, 946, 496, 208, 26);
 
-    this.add.text(GAME_W/2, 385, '2000s GAL × PURIKURA × STAGE MAKE', {
-      fontFamily:'"M PLUS Rounded 1c", Arial, sans-serif', fontSize:22, fontStyle:'900', color:'#ffffff',
-      stroke:'#7e1e61', strokeThickness:6, align:'center'
-    }).setOrigin(0.5).setDepth(20);
-
-    createBubbleButton(this, null, GAME_W/2, 610, 390, 82, 'START', {fill:0xff5ab4, font:34}, () => {
+    createBubbleButton(this, null, GAME_W/2, 1005, 420, 78, 'START', {fill:0xff5ab4, font:34}, () => {
       this.flashHearts(() => this.scene.start('Dress', { random:false }));
     }).setDepth(30);
 
-    createBubbleButton(this, null, GAME_W/2, 725, 390, 76, 'RANDOM GAL', {fill:0xc99af7, font:30}, () => {
+    createBubbleButton(this, null, GAME_W/2, 1104, 420, 72, 'RANDOM GAL', {fill:0xc99af7, font:28}, () => {
       this.flashHearts(() => this.scene.start('Dress', { random:true }));
     }).setDepth(30);
 
-    this.add.text(GAME_W/2, 980, '터치영역 크게 잡아둠 · 모바일/PC 클릭 둘 다 OK', {
-      fontFamily:'"M PLUS Rounded 1c", Arial, sans-serif', fontSize:20, color:'#fff7fb',
+    this.add.text(GAME_W/2, 1228, 'TAP TO START ♡', {
+      fontFamily:'"M PLUS Rounded 1c", Arial, sans-serif', fontSize:20, fontStyle:'900', color:'#fff7fb',
       stroke:'#8a2a62', strokeThickness:5, align:'center'
     }).setOrigin(0.5).setDepth(30);
   }
